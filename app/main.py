@@ -50,11 +50,12 @@ from app.tools_web3_ai import (
     inspect_solana_wallet,
     test_and_explain_regex,
 )
+from app.mcp_http import McpPromptDef, McpToolDef, mount_mcp_http
 from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_info
 
 app = FastAPI(
     title="Agent Data Forge — 20-in-1 FinTech, Format, Network & Web3 Micro-API",
-    version="1.2.0",
+    version="1.3.0",
     description=(
         "20 deterministic micro-tools for AI agents, DevOps, FinTech & Web3: YAML/TOML/JSON/ENV/INI conversion, "
         "XML/RSS-to-JSON, SQL formatter & safety linter, safe Markdown-to-HTML, ICS calendar parser/generator, "
@@ -217,7 +218,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "Mcp-Session-Id"],
 )
 
 STOREFRONT_URL = "https://csndrdre.github.io/agent-toolbox-mcp/"
@@ -508,7 +509,8 @@ def llms_txt(request: Request) -> str:
         f"- Base Mainnet USDC payTo: {pay_base}\n"
         f"- Solana Mainnet USDC payTo: {pay_sol}\n"
         f"- Self-Serve Unified 45-Tool Pass: PayPal ($3 Starter / $10 Pro / $29 Agency) or Base USDC ($1 / $10 / $25) at {origin}/\n"
-        "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
+        f"- Remote Streamable HTTP MCP Endpoint: {origin}/mcp\n"
+        "- Local stdio MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
 
 
@@ -777,3 +779,61 @@ def t20_rag(req: RagChunkReq, _c: str = Depends(verify_access)) -> dict[str, Any
         return chunk_for_rag(req.text, req.chunk_tokens, req.overlap_tokens)
     except Exception as exc:
         _handle_err(exc)
+
+
+def _mcp_demo_try(args: dict[str, Any]) -> dict[str, Any]:
+    tool_name = str(args.get("tool", "sql-format-lint"))
+    payload = args.get("payload") if isinstance(args.get("payload"), dict) else {}
+    if len(str(payload).encode("utf-8")) > 12_288:
+        raise ValueError("Free demo payload limited to 12 KB.")
+    if tool_name == "sql-format-lint":
+        return format_and_lint_sql(str(payload.get("sql", "")))
+    if tool_name == "invoice-calc":
+        return calculate_invoice(list(payload.get("items") or []), str(payload.get("currency", "USD")), bool(payload.get("tax_inclusive", False)), float(payload.get("invoice_discount_pct", 0.0)), float(payload.get("shipping", 0.0)), float(payload.get("shipping_tax_rate_pct", 0.0)))
+    if tool_name == "iban-bic-validate":
+        return validate_iban_bic(payload.get("iban"), payload.get("bic"))
+    if tool_name == "yaml-toml-convert":
+        return convert_config_format(str(payload.get("content", "")), str(payload.get("source_format", "yaml")), str(payload.get("target_format", "toml")))
+    raise ValueError("Choose demo tool: sql-format-lint, invoice-calc, iban-bic-validate, or yaml-toml-convert.")
+
+
+_MCP_HANDLERS: list[tuple[str, str, str, bool, Any]] = [
+    ("yaml_toml_convert", "YAML/TOML/JSON/ENV/INI Converter", "/v1/tools/yaml-toml-convert", False, lambda a: convert_config_format(str(a["content"]), str(a["source_format"]), str(a["target_format"]))),
+    ("xml_to_json", "XXE-Safe XML/RSS/Atom Parser", "/v1/tools/xml-to-json", True, lambda a: parse_xml_or_feed(xml_text=a.get("xml_text"), url=a.get("url"))),
+    ("sql_format_lint", "SQL Formatter & Safety Linter", "/v1/tools/sql-format-lint", False, lambda a: format_and_lint_sql(str(a["sql"]))),
+    ("markdown_to_html", "XSS-Safe GFM Markdown to HTML", "/v1/tools/markdown-to-html", False, lambda a: markdown_to_html(str(a["markdown"]))),
+    ("ics_calendar_parse", "RFC-5545 iCalendar Parser & Builder", "/v1/tools/ics-calendar-parse", False, lambda a: parse_or_build_ics(a.get("ics_text"), a.get("events_to_generate"))),
+    ("iban_bic_validate", "ISO 13616 IBAN & BIC Validator", "/v1/tools/iban-bic-validate", False, lambda a: validate_iban_bic(a.get("iban"), a.get("bic"))),
+    ("vat_luhn_validate", "EU VAT & ISO 7812 Luhn Validator", "/v1/tools/vat-luhn-validate", False, lambda a: validate_vat_or_luhn(a.get("vat_number"), a.get("luhn_number"))),
+    ("invoice_calc", "Penny-Exact Decimal Invoice & VAT Calculator", "/v1/tools/invoice-calc", False, lambda a: calculate_invoice(a["items"], str(a.get("currency", "USD")), bool(a.get("tax_inclusive", False)), float(a.get("invoice_discount_pct", 0.0)), float(a.get("shipping", 0.0)), float(a.get("shipping_tax_rate_pct", 0.0)))),
+    ("phone_parse", "International E.164 Phone Parser", "/v1/tools/phone-parse", False, lambda a: parse_phone_number(str(a["phone"]), a.get("default_country"))),
+    ("url_canonicalize", "URL Tracking Stripper & Homograph Guard", "/v1/tools/url-canonicalize", False, lambda a: canonicalize_url(str(a["url"]))),
+    ("dns_lookup", "Live Cloudflare DoH DNS Lookup", "/v1/tools/dns-lookup", True, lambda a: lookup_dns_records(str(a["domain"]), a.get("record_types"))),
+    ("cidr_subnet_calc", "IPv4/IPv6 CIDR Subnet Calculator", "/v1/tools/cidr-subnet-calc", False, lambda a: calculate_cidr_subnet(str(a["cidr"]), a.get("check_ip"), a.get("split_prefix"))),
+    ("robots_sitemap_inspect", "robots.txt, Sitemap & AI-Crawler Auditor", "/v1/tools/robots-sitemap-inspect", True, lambda a: inspect_robots_and_sitemap(str(a["domain_or_url"]), bool(a.get("fetch_sitemap", True)))),
+    ("semver_audit", "SemVer 2.0 Upgrade & Constraint Auditor", "/v1/tools/semver-audit", False, lambda a: audit_semver(str(a["current"]), a.get("target"), a.get("constraint"), a.get("candidates"))),
+    ("user_agent_parse", "User-Agent & AI-Bot Parser", "/v1/tools/user-agent-parse", False, lambda a: parse_user_agent(str(a["user_agent"]))),
+    ("evm_wallet_balance", "Live Base/ETH/Arbitrum/OP Wallet Balance", "/v1/tools/evm-wallet-balance", True, lambda a: inspect_evm_wallet(str(a["address"]), str(a.get("chain", "base")))),
+    ("solana_wallet_balance", "Live Solana SOL & SPL USDC Balance", "/v1/tools/solana-wallet-balance", True, lambda a: inspect_solana_wallet(str(a["address"]))),
+    ("abi_calldata_decode", "EVM Hex Calldata Decoder", "/v1/tools/abi-calldata-decode", False, lambda a: decode_abi_calldata(str(a["calldata"]))),
+    ("regex_test_explain", "ReDoS-Safe Regex Tester & Explainer", "/v1/tools/regex-test-explain", False, lambda a: test_and_explain_regex(str(a["pattern"]), str(a["text"]), str(a.get("flags", "")), a.get("replace_with"))),
+    ("rag_chunker", "Heading-Aware RAG Document Chunker", "/v1/tools/rag-chunker", False, lambda a: chunk_for_rag(str(a["text"]), int(a.get("chunk_tokens", 256)), int(a.get("overlap_tokens", 32)))),
+]
+
+mount_mcp_http(
+    app,
+    server_name="agent-data-forge-api",
+    server_version=app.version,
+    price_label="$0.005",
+    tools=[
+        McpToolDef("list_payment_options", "List Payment & Unified Key Options", "Return $3/$10/$29 unified 45-tool checkout, x402 Base/Solana USDC pricing, and Base USDC pass claim details.", {"type": "object", "properties": {}}, lambda _a: get_payment_info(), x402_path=None),
+        McpToolDef("demo_try_tool", "Free Live Sandbox (4 Flagship Tools)", "Run sql-format-lint, invoice-calc, iban-bic-validate, or yaml-toml-convert for free (<=12 KB, rate-limited, no API key needed).", {"type": "object", "properties": {"tool": {"type": "string", "enum": ["sql-format-lint", "invoice-calc", "iban-bic-validate", "yaml-toml-convert"]}, "payload": {"type": "object"}}, "required": ["tool", "payload"]}, _mcp_demo_try, x402_path=None),
+        *[McpToolDef(name, title, X402_ROUTES[("POST", path)].description, X402_ROUTES[("POST", path)].input_schema, fn, x402_path=path, open_world=ow) for name, title, path, ow, fn in _MCP_HANDLERS],
+    ],
+    x402_routes=X402_ROUTES,
+    prompts=[
+        McpPromptDef("lint_ai_generated_sql", "Audit AI-generated SQL for destructive statements, injection patterns, and formatting.", [{"name": "sql", "description": "SQL query to audit", "required": True}], lambda a: f"Call sql_format_lint on this query and reject execution if read_only_safe is false:\n\n{a.get('sql', '')}"),
+        McpPromptDef("validate_fintech_invoice_and_iban", "Validate a counterparty IBAN/BIC, VAT number, and penny-exact invoice totals.", [{"name": "iban", "description": "Counterparty IBAN", "required": True}], lambda a: f"Validate IBAN {a.get('iban', '')} using iban_bic_validate and compute exact VAT totals with invoice_calc."),
+    ],
+    llms_builder=llms_txt,
+)

@@ -3,7 +3,7 @@
   "info": {
     "title": "Agent Data Forge \u2014 20-in-1 FinTech, Format, Network & Web3 Micro-API",
     "description": "20 deterministic micro-tools for AI agents, DevOps, FinTech & Web3: YAML/TOML/JSON/ENV/INI conversion, XML/RSS-to-JSON, SQL formatter & safety linter, safe Markdown-to-HTML, ICS calendar parser/generator, IBAN/BIC & EU VAT/Luhn validators, penny-exact Decimal invoice calculator, E.164 phone parser, URL canonicalizer, live DoH DNS lookup, CIDR subnet calculator, robots.txt/sitemap AI-crawler audit, SemVer evaluator, User-Agent/AI-bot parser, live Base/EVM & Solana USDC wallet balances, ABI calldata decoder, ReDoS-safe regex tester, and RAG document chunker. Pay $0.005/call via x402 v2 (Base/Solana USDC) or unlock all 45 suite tools ($3/$10/$29) via PayPal, Base USDC, or RapidAPI.",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "paths": {
     "/health": {
