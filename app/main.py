@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import urllib.error
 from typing import Any
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
@@ -53,14 +54,14 @@ from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_inf
 
 app = FastAPI(
     title="Agent Data Forge — 20-in-1 FinTech, Format, Network & Web3 Micro-API",
-    version="1.1.0",
+    version="1.2.0",
     description=(
         "20 deterministic micro-tools for AI agents, DevOps, FinTech & Web3: YAML/TOML/JSON/ENV/INI conversion, "
         "XML/RSS-to-JSON, SQL formatter & safety linter, safe Markdown-to-HTML, ICS calendar parser/generator, "
         "IBAN/BIC & EU VAT/Luhn validators, penny-exact Decimal invoice calculator, E.164 phone parser, URL canonicalizer, "
         "live DoH DNS lookup, CIDR subnet calculator, robots.txt/sitemap AI-crawler audit, SemVer evaluator, "
         "User-Agent/AI-bot parser, live Base/EVM & Solana USDC wallet balances, ABI calldata decoder, ReDoS-safe regex tester, "
-        "and RAG document chunker. Pay $0.01/call via x402 v2 (Base/Solana USDC) or unlock all 20 via USDC/PayPal/RapidAPI."
+        "and RAG document chunker. Pay $0.005/call via x402 v2 (Base/Solana USDC) or unlock all 45 suite tools ($3/$10/$29) via PayPal, Base USDC, or RapidAPI."
     ),
 )
 
@@ -211,6 +212,27 @@ X402_ROUTES: dict[tuple[str, str], X402RouteSpec] = {
 }
 
 app.add_middleware(X402PaymentMiddleware, routes=X402_ROUTES, has_alt_auth=has_valid_alt_auth)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+)
+
+STOREFRONT_URL = "https://csndrdre.github.io/agent-toolbox-mcp/"
+ALLOWED_CHECKOUT_BASES = ("https://csndrdre.github.io/agent-toolbox-mcp",)
+
+
+def _resolve_checkout_base(request: Request, return_base: str | None) -> str:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    if return_base:
+        rb = return_base.strip().rstrip("/")
+        if any(rb == allowed or rb.startswith(allowed + "/") for allowed in ALLOWED_CHECKOUT_BASES) or rb == origin:
+            return rb
+    return origin
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +334,7 @@ class DemoRunReq(BaseModel):
     payload: dict[str, Any]
 
 
-X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.01/call)"}}
+X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.005/call)"}}
 
 
 def _handle_err(exc: Exception) -> None:
@@ -330,7 +352,9 @@ def landing() -> str:
     pay_sol = os.getenv("PAY_TO_SOLANA_ADDRESS", "Bdtmoydvkpxjf3Prn87YAr9eCWc7b36DpnWWUrSPf2bp")
     pack_price = get_pack_price_usd()
     pp_btn = (
-        f'<button class="btn" style="background:#f59e0b;color:#111827;" onclick="buyPaypal()">Pay ${pack_price} via PayPal (1-Year Pro Key)</button>'
+        '<button class="btn" style="background:#38bdf8;color:#082f49;" onclick="buyPaypal(\'starter\')">$3 Starter (30d · 45 Tools)</button>'
+        f'<button class="btn" style="background:#f59e0b;color:#111827;" onclick="buyPaypal(\'pro\')">${pack_price} Pro (1yr · All 45 Tools)</button>'
+        '<button class="btn" style="background:#a855f7;color:#fff;" onclick="buyPaypal(\'agency\')">$29 Agency (1yr · 5x RPM)</button>'
         if is_paypal_configured()
         else ""
     )
@@ -366,8 +390,12 @@ def landing() -> str:
 </head>
 <body>
   <div class="wrap">
+    <div style="background:linear-gradient(90deg,#064e3b,#1e1b4b);border:1px solid #34d399;border-radius:10px;padding:10px 14px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:0.9rem;">
+      <span><strong>One Key = All 45 Tools:</strong> Your key unlocks Data Forge (20), Agent Toolbox (20), CSV Doctor (2), Page2MD (1) &amp; LogStruct (2).</span>
+      <a href="{STOREFRONT_URL}" style="color:#6ee7b7;font-weight:700;text-decoration:none;">Browse Full 45-Tool Storefront &rarr;</a>
+    </div>
     <h1>Agent Data Forge — 20-in-1 FinTech, Format, Network &amp; Web3 API</h1>
-    <p class="sub">Wave 2 deterministic micro-tools with official <strong>x402 v2 + Bazaar</strong>: <strong>$0.01 USDC/call</strong> on Base Mainnet or Solana Mainnet (zero signup), or unlock all 20 tools via Base USDC pass ($1 Starter / $10 Pro), PayPal, or RapidAPI.</p>
+    <p class="sub">Wave 2 deterministic micro-tools with official <strong>x402 v2 + Bazaar</strong>: <strong>$0.005 USDC/call</strong> on Base Mainnet or Solana Mainnet (zero signup), or unlock <strong>all 45 suite tools</strong> via PayPal ($3 Starter / $10 Pro / $29 Agency), Base USDC, or RapidAPI.</p>
     <div class="actions">
       <a class="btn" href="/docs">OpenAPI 3.1 Docs (/docs)</a>
       <a class="btn sec" href="/llms.txt">llms.txt</a>
@@ -392,9 +420,9 @@ def landing() -> str:
     </div>
 
     <div class="box">
-      <strong>Instant Self-Serve Base Mainnet USDC Pass (Unlocks All 20 Tools)</strong>
+      <strong>Instant Self-Serve Base Mainnet USDC Pass (Unlocks All 45 Suite Tools)</strong>
       <div style="color:#93a3c7; font-size:0.9rem; margin:6px 0 10px;">
-        Send <strong>1+ USDC</strong> (30d Starter) or <strong>10+ USDC</strong> (1yr Pro) on <strong>Base Mainnet</strong> to <code>{pay_base}</code> (or pay $0.01/call via x402 on Base or Solana <code>{pay_sol}</code>):
+        Send <strong>1+ USDC</strong> (30d Starter), <strong>10+ USDC</strong> (1yr Pro), or <strong>25+ USDC</strong> (1yr Agency 5x RPM) on <strong>Base Mainnet</strong> to <code>{pay_base}</code> (or pay $0.005/call via x402 on Base or Solana <code>{pay_sol}</code>):
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <input id="tx" placeholder="0x... Base Mainnet USDC transaction hash" />
@@ -403,7 +431,7 @@ def landing() -> str:
       <pre id="out" style="display:none; margin-top:10px;"></pre>
     </div>
 
-    <h2 style="margin-top:28px;">All 20 Live x402 v2 Micro-Tools ($0.01 USDC/call)</h2>
+    <h2 style="margin-top:28px;">All 20 Live x402 v2 Micro-Tools ($0.005 USDC/call)</h2>
     <div class="grid">{cards}</div>
   </div>
   <script>
@@ -438,10 +466,10 @@ def landing() -> str:
       const r = await fetch('/v1/billing/usdc/claim', {{ method:'POST', headers:{{'Content-Type':'application/json'}}, body:JSON.stringify({{tx_hash:tx}}) }});
       out.textContent = JSON.stringify(await r.json(), null, 2);
     }}
-    async function buyPaypal() {{
+    async function buyPaypal(tier='pro') {{
       const out = document.getElementById('out');
-      out.style.display = 'block'; out.textContent = 'Creating PayPal order...';
-      const r = await fetch('/v1/billing/paypal/create-order', {{ method:'POST' }});
+      out.style.display = 'block'; out.textContent = 'Creating PayPal ' + tier + ' order...';
+      const r = await fetch('/v1/billing/paypal/create-order?tier=' + encodeURIComponent(tier), {{ method:'POST' }});
       const data = await r.json();
       if (data.approve_url) {{ window.location.href = data.approve_url; }}
       else {{ out.textContent = JSON.stringify(data, null, 2); }}
@@ -470,15 +498,16 @@ def llms_txt(request: Request) -> str:
     tool_lines = "\n".join(f"- POST {origin}{path} — {spec.description.split('.')[0]}." for (_, path), spec in X402_ROUTES.items())
     return (
         f"# Agent Data Forge — 20-in-1 FinTech, Format, Network & Web3 Micro-API (v{app.version})\n\n"
-        "> 20 deterministic, XXE/SSRF/ReDoS-hardened micro-tools payable per call ($0.01 USDC via x402 v2 on Base & Solana Mainnet, zero signup).\n\n"
-        "## Paid Endpoints ($0.01 USDC/call)\n"
+        "> 20 deterministic, XXE/SSRF/ReDoS-hardened micro-tools payable per call ($0.005 USDC via x402 v2 on Base & Solana Mainnet, zero signup).\n\n"
+        "## Paid Endpoints ($0.005 USDC/call)\n"
         f"{tool_lines}\n\n"
         "## Discovery & Payment\n"
+        f"- Full 45-Tool Storefront & Unified Key Checkout: {STOREFRONT_URL}\n"
         f"- OpenAPI 3.1: {origin}/openapi.json\n"
         f"- x402 Discovery: {origin}/.well-known/x402\n"
         f"- Base Mainnet USDC payTo: {pay_base}\n"
         f"- Solana Mainnet USDC payTo: {pay_sol}\n"
-        f"- Self-Serve Base USDC Pass ($1 Starter / $10 Pro) & $10 PayPal Checkout: {origin}/\n"
+        f"- Self-Serve Unified 45-Tool Pass: PayPal ($3 Starter / $10 Pro / $29 Agency) or Base USDC ($1 / $10 / $25) at {origin}/\n"
         "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
 
@@ -563,12 +592,16 @@ def usdc_claim(payload: ClaimUsdcReq) -> dict[str, Any]:
 
 
 @app.post("/v1/billing/paypal/create-order")
-def pp_create(request: Request) -> dict[str, Any]:
+def pp_create(
+    request: Request,
+    tier: str = Query(default="pro"),
+    return_base: str | None = Query(default=None),
+) -> dict[str, Any]:
     if not is_paypal_configured():
         raise HTTPException(status_code=503, detail="PayPal checkout is not configured yet.")
-    base = str(request.base_url).rstrip("/")
+    base = _resolve_checkout_base(request, return_base)
     try:
-        return create_paypal_order(f"{base}/?paypal_return=1", f"{base}/?paypal_cancel=1")
+        return create_paypal_order(f"{base}/?paypal_return=1", f"{base}/?paypal_cancel=1", tier=tier)
     except urllib.error.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"PayPal API error ({exc.code}).") from exc
 
@@ -586,7 +619,7 @@ def pp_capture(payload: CaptureOrderReq) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # All 20 Paid Micro-Tool Endpoints ($0.01 USDC/call via x402 v2)
 # ---------------------------------------------------------------------------
-@app.post("/v1/tools/yaml-toml-convert", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/yaml-toml-convert", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t01_yaml_toml(req: ConvertReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return convert_config_format(req.content, req.source_format, req.target_format)
@@ -594,7 +627,7 @@ def t01_yaml_toml(req: ConvertReq, _c: str = Depends(verify_access)) -> dict[str
         _handle_err(exc)
 
 
-@app.post("/v1/tools/xml-to-json", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/xml-to-json", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t02_xml_json(req: XmlReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return parse_xml_or_feed(xml_text=req.xml_text, url=req.url)
@@ -602,7 +635,7 @@ def t02_xml_json(req: XmlReq, _c: str = Depends(verify_access)) -> dict[str, Any
         _handle_err(exc)
 
 
-@app.post("/v1/tools/sql-format-lint", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/sql-format-lint", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t03_sql_lint(req: SqlReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return format_and_lint_sql(req.sql)
@@ -610,7 +643,7 @@ def t03_sql_lint(req: SqlReq, _c: str = Depends(verify_access)) -> dict[str, Any
         _handle_err(exc)
 
 
-@app.post("/v1/tools/markdown-to-html", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/markdown-to-html", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t04_md_html(req: MarkdownReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return markdown_to_html(req.markdown)
@@ -618,7 +651,7 @@ def t04_md_html(req: MarkdownReq, _c: str = Depends(verify_access)) -> dict[str,
         _handle_err(exc)
 
 
-@app.post("/v1/tools/ics-calendar-parse", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/ics-calendar-parse", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t05_ics(req: IcsReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return parse_or_build_ics(req.ics_text, req.events_to_generate)
@@ -626,7 +659,7 @@ def t05_ics(req: IcsReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
         _handle_err(exc)
 
 
-@app.post("/v1/tools/iban-bic-validate", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/iban-bic-validate", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t06_iban_bic(req: IbanBicReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return validate_iban_bic(req.iban, req.bic)
@@ -634,7 +667,7 @@ def t06_iban_bic(req: IbanBicReq, _c: str = Depends(verify_access)) -> dict[str,
         _handle_err(exc)
 
 
-@app.post("/v1/tools/vat-luhn-validate", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/vat-luhn-validate", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t07_vat_luhn(req: VatLuhnReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return validate_vat_or_luhn(req.vat_number, req.luhn_number)
@@ -642,7 +675,7 @@ def t07_vat_luhn(req: VatLuhnReq, _c: str = Depends(verify_access)) -> dict[str,
         _handle_err(exc)
 
 
-@app.post("/v1/tools/invoice-calc", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/invoice-calc", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t08_invoice(req: InvoiceReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return calculate_invoice(req.items, req.currency, req.tax_inclusive, req.invoice_discount_pct, req.shipping, req.shipping_tax_rate_pct)
@@ -650,7 +683,7 @@ def t08_invoice(req: InvoiceReq, _c: str = Depends(verify_access)) -> dict[str, 
         _handle_err(exc)
 
 
-@app.post("/v1/tools/phone-parse", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/phone-parse", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t09_phone(req: PhoneReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return parse_phone_number(req.phone, req.default_country)
@@ -658,7 +691,7 @@ def t09_phone(req: PhoneReq, _c: str = Depends(verify_access)) -> dict[str, Any]
         _handle_err(exc)
 
 
-@app.post("/v1/tools/url-canonicalize", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/url-canonicalize", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t10_url_canon(req: UrlReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return canonicalize_url(req.url)
@@ -666,7 +699,7 @@ def t10_url_canon(req: UrlReq, _c: str = Depends(verify_access)) -> dict[str, An
         _handle_err(exc)
 
 
-@app.post("/v1/tools/dns-lookup", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/dns-lookup", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t11_dns(req: DnsReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return lookup_dns_records(req.domain, req.record_types)
@@ -674,7 +707,7 @@ def t11_dns(req: DnsReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
         _handle_err(exc)
 
 
-@app.post("/v1/tools/cidr-subnet-calc", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/cidr-subnet-calc", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t12_cidr(req: CidrReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return calculate_cidr_subnet(req.cidr, req.check_ip, req.split_prefix)
@@ -682,7 +715,7 @@ def t12_cidr(req: CidrReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
         _handle_err(exc)
 
 
-@app.post("/v1/tools/robots-sitemap-inspect", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/robots-sitemap-inspect", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t13_robots(req: RobotsReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return inspect_robots_and_sitemap(req.domain_or_url, req.fetch_sitemap)
@@ -690,7 +723,7 @@ def t13_robots(req: RobotsReq, _c: str = Depends(verify_access)) -> dict[str, An
         _handle_err(exc)
 
 
-@app.post("/v1/tools/semver-audit", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/semver-audit", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t14_semver(req: SemverReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return audit_semver(req.current, req.target, req.constraint, req.candidates)
@@ -698,7 +731,7 @@ def t14_semver(req: SemverReq, _c: str = Depends(verify_access)) -> dict[str, An
         _handle_err(exc)
 
 
-@app.post("/v1/tools/user-agent-parse", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/user-agent-parse", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t15_ua(req: UserAgentReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return parse_user_agent(req.user_agent)
@@ -706,7 +739,7 @@ def t15_ua(req: UserAgentReq, _c: str = Depends(verify_access)) -> dict[str, Any
         _handle_err(exc)
 
 
-@app.post("/v1/tools/evm-wallet-balance", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/evm-wallet-balance", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t16_evm(req: EvmWalletReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return inspect_evm_wallet(req.address, req.chain)
@@ -714,7 +747,7 @@ def t16_evm(req: EvmWalletReq, _c: str = Depends(verify_access)) -> dict[str, An
         _handle_err(exc)
 
 
-@app.post("/v1/tools/solana-wallet-balance", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/solana-wallet-balance", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t17_sol(req: SolanaWalletReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return inspect_solana_wallet(req.address)
@@ -722,7 +755,7 @@ def t17_sol(req: SolanaWalletReq, _c: str = Depends(verify_access)) -> dict[str,
         _handle_err(exc)
 
 
-@app.post("/v1/tools/abi-calldata-decode", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/abi-calldata-decode", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t18_abi(req: CalldataReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return decode_abi_calldata(req.calldata)
@@ -730,7 +763,7 @@ def t18_abi(req: CalldataReq, _c: str = Depends(verify_access)) -> dict[str, Any
         _handle_err(exc)
 
 
-@app.post("/v1/tools/regex-test-explain", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/regex-test-explain", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t19_regex(req: RegexReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return test_and_explain_regex(req.pattern, req.text, req.flags, req.replace_with)
@@ -738,7 +771,7 @@ def t19_regex(req: RegexReq, _c: str = Depends(verify_access)) -> dict[str, Any]
         _handle_err(exc)
 
 
-@app.post("/v1/tools/rag-chunker", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
+@app.post("/v1/tools/rag-chunker", openapi_extra=openapi_x_payment_info("0.005"), responses=X402_RESPONSES)
 def t20_rag(req: RagChunkReq, _c: str = Depends(verify_access)) -> dict[str, Any]:
     try:
         return chunk_for_rag(req.text, req.chunk_tokens, req.overlap_tokens)
