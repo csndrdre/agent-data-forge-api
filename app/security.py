@@ -1,0 +1,171 @@
+"""Auth, rate limiting, SSRF validation, and payment metadata for Agent Data Forge."""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import os
+import socket
+import time
+import urllib.parse
+import urllib.request
+from collections import defaultdict, deque
+from typing import Any
+from fastapi import Header, HTTPException, Request
+
+from app.billing import get_pack_price_usd, get_paypal_env, is_paypal_configured, verify_signed_api_key
+
+RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "120"))
+BASE_USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+MAX_FETCH_BYTES = 1_500_000
+
+_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+class SSRFBlockedError(ValueError):
+    """Raised when a URL or host resolves to a non-public IP address."""
+
+
+def ensure_public_host(hostname: str) -> list[str]:
+    host = hostname.strip().lower().rstrip(".")
+    if not host or host in ("localhost", "ip6-localhost") or host.endswith(".local") or host.endswith(".internal"):
+        raise SSRFBlockedError(f"Host '{host}' is not publicly routable.")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as exc:
+        raise ValueError(f"DNS resolution failed for '{host}'.") from exc
+    ips: list[str] = []
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if not ip_obj.is_global:
+            raise SSRFBlockedError(f"Host resolves to non-public IP ({ip_str}).")
+        if ip_str not in ips:
+            ips.append(ip_str)
+    if not ips:
+        raise ValueError(f"No public IP found for '{host}'.")
+    return ips
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise SSRFBlockedError("Redirect blocked: unsupported URL scheme.")
+        ensure_public_host(parsed.hostname)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def safe_fetch_text(url: str, timeout: int = 10, max_bytes: int = MAX_FETCH_BYTES) -> tuple[str, int, str]:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("URL must start with http:// or https:// and include a valid hostname.")
+    ensure_public_host(parsed.hostname)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    req = urllib.request.Request(url.strip(), headers={"User-Agent": "AgentDataForge/1.0 (+https://agent-data-forge-api.onrender.com)"})
+    with opener.open(req, timeout=timeout) as resp:
+        raw = resp.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raw = raw[:max_bytes]
+        return raw.decode("utf-8", errors="replace"), int(resp.status), str(resp.geturl())
+
+
+def get_auth_mode() -> str:
+    parts = []
+    if os.getenv("RAPIDAPI_PROXY_SECRET", "").strip():
+        parts.append("rapidapi")
+    if os.getenv("API_KEYS", "").strip():
+        parts.append("apikey")
+    if is_paypal_configured() or os.getenv("TOKEN_SIGNING_SECRET", "").strip():
+        parts.append("signed")
+    if os.getenv("PAY_TO_BASE_ADDRESS", "").strip() or os.getenv("PAY_TO_SOLANA_ADDRESS", "").strip():
+        parts.append("x402v2")
+    return "+".join(parts) if parts else "open-dev"
+
+
+def get_payment_info() -> dict[str, Any]:
+    pay_base = os.getenv("PAY_TO_BASE_ADDRESS", "").strip()
+    pay_sol = os.getenv("PAY_TO_SOLANA_ADDRESS", "").strip()
+    pack = get_pack_price_usd()
+    return {
+        "pricing_model": "x402_per_call_or_usdc_pass_or_paypal_or_rapidapi",
+        "x402_per_call_usd": "0.01",
+        "paypal_checkout": {"enabled": is_paypal_configured(), "environment": get_paypal_env(), "pack_price_usd": pack},
+        "crypto_x402": {
+            "base_mainnet_pay_to": pay_base or None,
+            "solana_mainnet_pay_to": pay_sol or None,
+            "base_usdc_contract": BASE_USDC_CONTRACT,
+            "instant_claim_endpoint": "/v1/billing/usdc/claim",
+            "starter_pack_usdc": "1.00 (30 days, all 20 tools)",
+            "pro_pack_usdc": "10.00 (365 days, all 20 tools)",
+        },
+    }
+
+
+def reset_rate_limits() -> None:
+    _buckets.clear()
+
+
+def _enforce_rate_limit(key: str, rpm: int) -> None:
+    if rpm <= 0:
+        return
+    now = time.monotonic()
+    b = _buckets[key]
+    while b and (now - b[0]) > 60.0:
+        b.popleft()
+    if len(b) >= rpm:
+        raise HTTPException(status_code=429, detail=f"Rate limit exceeded ({rpm} req/min).")
+    b.append(now)
+
+
+def has_valid_alt_auth(request: Request) -> bool:
+    rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
+    valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
+    signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
+    hdr_rapid = request.headers.get("x-rapidapi-proxy-secret")
+    hdr_key = request.headers.get("x-api-key")
+    if rapid_secret and hdr_rapid and hmac.compare_digest(hdr_rapid, rapid_secret):
+        return True
+    if valid_keys and hdr_key and any(hmac.compare_digest(hdr_key, vk) for vk in valid_keys):
+        return True
+    if signed_enabled and hdr_key and verify_signed_api_key(hdr_key):
+        return True
+    return False
+
+
+def verify_access(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    x_rapidapi_proxy_secret: str | None = Header(default=None),
+    x_rapidapi_user: str | None = Header(default=None),
+) -> str:
+    if getattr(request.state, "x402_paid", False):
+        cid = f"x402:{getattr(request.state, 'x402_payer', 'payer')}"
+        _enforce_rate_limit(cid, int(os.getenv("RATE_LIMIT_RPM", str(RATE_LIMIT_RPM))))
+        return cid
+
+    rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
+    valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
+    signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
+
+    caller_id: str | None = None
+    if rapid_secret or valid_keys or signed_enabled:
+        authorized = False
+        if rapid_secret and x_rapidapi_proxy_secret and hmac.compare_digest(x_rapidapi_proxy_secret, rapid_secret):
+            authorized, caller_id = True, f"rapidapi:{x_rapidapi_user or 'anon'}"
+        if not authorized and valid_keys and x_api_key:
+            for vk in valid_keys:
+                if hmac.compare_digest(x_api_key, vk):
+                    authorized, caller_id = True, f"apikey:{vk[:8]}"
+                    break
+        if not authorized and signed_enabled and x_api_key:
+            claims = verify_signed_api_key(x_api_key)
+            if claims:
+                authorized, caller_id = True, f"signed:{claims.get('ord', 'user')}"
+        if not authorized:
+            raise HTTPException(status_code=401, detail="Unauthorized. Pay via x402 USDC, provide X-API-Key, or route via RapidAPI.")
+    else:
+        caller_id = f"dev:{request.client.host if request.client else 'local'}"
+
+    _enforce_rate_limit(caller_id, int(os.getenv("RATE_LIMIT_RPM", str(RATE_LIMIT_RPM))))
+    return caller_id

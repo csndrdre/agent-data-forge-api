@@ -1,0 +1,20 @@
+[project]
+name = "agent-data-forge-api"
+version = "1.0.0"
+description = "20 deterministic data-format, fintech compliance, DNS/network, Web3 (Base/Solana), and RAG/AI-agent micro-tools in one x402 v2 (Base + Solana USDC), PayPal & RapidAPI-ready FastAPI suite."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pyyaml>=6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
