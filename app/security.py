@@ -16,6 +16,7 @@ from fastapi import Header, HTTPException, Request
 from app.billing import get_pack_price_usd, get_paypal_env, is_paypal_configured, verify_signed_api_key
 
 RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "120"))
+DEMO_RATE_LIMIT_RPM = int(os.getenv("DEMO_RATE_LIMIT_RPM", "12"))
 BASE_USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 MAX_FETCH_BYTES = 1_500_000
 
@@ -116,6 +117,12 @@ def _enforce_rate_limit(key: str, rpm: int) -> None:
     if len(b) >= rpm:
         raise HTTPException(status_code=429, detail=f"Rate limit exceeded ({rpm} req/min).")
     b.append(now)
+
+
+def verify_demo_access(request: Request) -> str:
+    host = request.client.host if request.client else "local"
+    _enforce_rate_limit(f"demo:{host}", int(os.getenv("DEMO_RATE_LIMIT_RPM", str(DEMO_RATE_LIMIT_RPM))))
+    return f"demo:{host}"
 
 
 def has_valid_alt_auth(request: Request) -> bool:
