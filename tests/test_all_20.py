@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import pytest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,21 @@ from app.main import X402_ROUTES, app
 from app.security import reset_rate_limits
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _clear_auth_env(monkeypatch):
+    for var in (
+        "PAY_TO_BASE_ADDRESS",
+        "PAY_TO_SOLANA_ADDRESS",
+        "API_KEYS",
+        "TOKEN_SIGNING_SECRET",
+        "RAPIDAPI_PROXY_SECRET",
+        "PAYPAL_CLIENT_ID",
+        "PAYPAL_CLIENT_SECRET",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    reset_rate_limits()
 
 
 def test_health_discovery_and_20_tools_registered(monkeypatch):
